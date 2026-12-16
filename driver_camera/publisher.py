@@ -24,9 +24,16 @@ INFO_TOPIC = "renewvan/driver/camera/info"
 
 
 class Publisher:
-    def __init__(self, config: MqttConfig, info_payload: str) -> None:
+    def __init__(
+        self,
+        config: MqttConfig,
+        info_payload: str,
+        on_connected: Callable[[], None] = lambda: None,
+    ) -> None:
         self._config = config
         self._info_payload = info_payload
+        # Runs after info and `online` on every (re)connect: the driver republishes its entities.
+        self._on_connected = on_connected
         self._client = mqtt.Client(client_id=config.client_id, clean_session=False)
         if config.username:
             self._client.username_pw_set(config.username, config.password)
@@ -37,7 +44,8 @@ class Publisher:
         self._client.on_connect = self._on_connect
         self._client.on_disconnect = self._on_disconnect
         self._client.on_message = self._on_message
-        self._subscriptions: dict[str, Callable[[str], None]] = {}
+        # Topic filter (wildcards allowed) -> callback(topic, payload).
+        self._subscriptions: dict[str, Callable[[str, str], None]] = {}
 
     def _on_connect(self, client, userdata, flags, rc):  # noqa: ANN001
         if rc == 0:
@@ -48,6 +56,7 @@ class Publisher:
             client.publish(HEALTH_TOPIC, payload="online", qos=1, retain=True)
             for topic in self._subscriptions:
                 client.subscribe(topic, qos=1)
+            self._on_connected()
         else:
             logger.error("MQTT connect failed with rc=%s", rc)
 
@@ -58,13 +67,12 @@ class Publisher:
     def _on_message(self, client, userdata, msg):  # noqa: ANN001
         topic = msg.topic
         payload = msg.payload.decode("utf-8", errors="replace")
-        if topic in self._subscriptions:
-            try:
-                self._subscriptions[topic](payload)
-            except Exception:
-                logger.exception(f"Error handling message on topic {topic}")
-        else:
-            logger.debug(f"Ignoring message on unsubscribed topic {topic}")
+        for topic_filter, callback in list(self._subscriptions.items()):
+            if mqtt.topic_matches_sub(topic_filter, topic):
+                try:
+                    callback(topic, payload)
+                except Exception:
+                    logger.exception(f"Error handling message on topic {topic}")
 
     def connect(self) -> None:
         self._client.connect(self._config.host, self._config.port)
@@ -73,7 +81,11 @@ class Publisher:
     def publish(self, topic: str, payload: str) -> None:
         self._client.publish(topic, payload=payload, qos=1, retain=True)
 
-    def subscribe(self, topic: str, callback: Callable[[str], None]) -> None:
+    def clear(self, topic: str) -> None:
+        """Delete a retained topic (an absent optional property)."""
+        self._client.publish(topic, payload=None, qos=1, retain=True)
+
+    def subscribe(self, topic: str, callback: Callable[[str, str], None]) -> None:
         self._subscriptions[topic] = callback
         self._client.subscribe(topic, qos=1)
         logger.info(f"Subscribed to {topic}")

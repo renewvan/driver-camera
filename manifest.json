@@ -1,6 +1,8 @@
 {
   "driver": "camera",
-  "product": "Camera",
+  "product": "Camera driver",
   "source": "https://github.com/renewvan/driver-camera",
-  "publishes": ["camera"]
+  "publishes": [
+    "camera"
+  ]
 }

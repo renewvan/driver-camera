@@ -1,27 +1,22 @@
-"""Publish loop: TODO describe Camera read -> publish ->
-renewvan/entity/camera/<id>/<property>.
+"""Bridge go2rtc and Frigate onto renewvan/entity/camera/<id>/<property> (hub ADR 0040).
 
-This is a scaffolded stub -- see the design checklist in README.md. Fill
-in, in order:
-
-1. A reader for the physical hardware/feed (see driver-tank's adc.py for a
-   device that owns the sensing, or driver-venus's Victron MQTT subscription
-   for a device that remaps an existing feed -- Q1 of the design round
-   decides which shape this is).
-2. The fields this device publishes, matching a hub/schema/<entity>.schema.json
-   contract (new entity) or an existing one (Q2/Q3 of the design round).
-3. Identity fields (published once at startup) vs live fields (republished
-   every poll) -- see driver-tank's publish_identity()/read_and_publish()
-   split for the pattern.
+Every poll rediscovers cameras from go2rtc's streams and probes each one's sub
+stream for `reachable`. Frigate's raw MQTT, when it runs, sets `person`,
+`motion` and `last_detection`. Every property is retained and published on
+change; the whole state is republished on every (re)connect.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+import threading
 import time
 from pathlib import Path
+from typing import Any
 
+from driver_camera import frigate, go2rtc
 from driver_camera.config import AppConfig
 from driver_camera.driver_info import build_info_payload
 from driver_camera.publisher import Publisher
@@ -38,24 +33,106 @@ def _topic(device_id: str, prop: str) -> str:
     return f"renewvan/entity/camera/{device_id}/{prop}"
 
 
-def read_and_publish(publisher: Publisher, config: AppConfig) -> None:
-    """TODO: read the hardware/feed and publish live fields via
-    publisher.publish(_topic(config.device.id, "<property>"), payload).
-    """
-    raise NotImplementedError(
-        "Implement the Camera read+publish step (see this module's docstring)"
-    )
+class Bridge:
+    """Retained camera state, published on change. Called from the poll loop and the MQTT thread."""
+
+    def __init__(self, names: dict[str, str], out: Any = None) -> None:
+        self.out = out  # a Publisher (publish/clear)
+        self._names = names
+        self._state: dict[tuple[str, str], Any] = {}
+        self._lock = threading.Lock()
+
+    @property
+    def cameras(self) -> set[str]:
+        with self._lock:
+            return {cam for cam, prop in self._state if prop == "driver"}
+
+    def set(self, cam: str, prop: str, value: Any) -> None:
+        """Publish a value if it changed; None deletes the retained topic (property absent)."""
+        key = (cam, prop)
+        with self._lock:
+            if value is None:
+                if key not in self._state:
+                    return
+                del self._state[key]
+                self.out.clear(_topic(cam, prop))
+            elif self._state.get(key, ...) != value:
+                self._state[key] = value
+                self.out.publish(_topic(cam, prop), json.dumps(value))
+
+    def republish(self) -> None:
+        with self._lock:
+            for (cam, prop), value in self._state.items():
+                self.out.publish(_topic(cam, prop), json.dumps(value))
+
+    def add_camera(self, cam: str) -> None:
+        if cam not in self.cameras:
+            logger.info("Camera %s discovered", cam)
+        self.set(cam, "driver", DRIVER_KEY)
+        self.set(cam, "name", self._names.get(cam))
+        self.set(cam, "stream_main", f"{cam}_main")
+        self.set(cam, "stream_sub", f"{cam}_sub")
+
+    # Frigate's raw topics. Its zones also publish <prefix>/<zone>/person: unknown ids are ignored.
+
+    def on_frigate_available(self, _topic_: str, payload: str) -> None:
+        if payload.strip() == "offline":
+            for cam in self.cameras:
+                self.set(cam, "person", None)
+                self.set(cam, "motion", None)
+
+    def on_frigate_person(self, topic: str, payload: str) -> None:
+        cam = topic.split("/")[-2]
+        value = frigate.person_from_count(payload)
+        if cam in self.cameras and value is not None:
+            self.set(cam, "person", value)
+
+    def on_frigate_motion(self, topic: str, payload: str) -> None:
+        cam = topic.split("/")[-2]
+        value = frigate.motion_from_state(payload)
+        if cam in self.cameras and value is not None:
+            self.set(cam, "motion", value)
+
+    def on_frigate_event(self, _topic_: str, payload: str) -> None:
+        found = frigate.detection_from_event(payload)
+        if found and found[0] in self.cameras:
+            self.set(found[0], "last_detection", found[1])
+
+
+def poll(bridge: Bridge, config: AppConfig) -> None:
+    g = config.go2rtc
+    try:
+        cams = go2rtc.cameras_from_streams(go2rtc.list_streams(g.api_socket))
+    except (OSError, ValueError) as e:
+        # go2rtc down: keep the known cameras; their probes fail and mark them unreachable.
+        logger.warning("go2rtc API unavailable (%s); probing known cameras", e)
+        cams = sorted(bridge.cameras)
+    for cam in cams:
+        bridge.add_camera(cam)
+        reachable = go2rtc.probe(
+            g.rtsp_host, g.rtsp_port, f"{cam}_sub", g.rtsp_username, g.rtsp_password
+        )
+        bridge.set(cam, "reachable", reachable)
 
 
 def run(config: AppConfig) -> None:
     # Board serial is read once, here: Publisher republishes this same payload on every reconnect.
     info_payload = build_info_payload(env=os.environ, cpuinfo_path=Path("/proc/cpuinfo"))
-    publisher = Publisher(config.mqtt, info_payload)
+    bridge = Bridge(config.driver.names)
+    publisher = Publisher(config.mqtt, info_payload, on_connected=bridge.republish)
+    bridge.out = publisher
     publisher.connect()
     try:
+        poll(bridge, config)
+        # After the first discovery, so Frigate's retained messages find their cameras.
+        prefix = config.driver.frigate_prefix
+        publisher.subscribe(f"{prefix}/available", bridge.on_frigate_available)
+        publisher.subscribe(f"{prefix}/+/person", bridge.on_frigate_person)
+        publisher.subscribe(f"{prefix}/+/motion", bridge.on_frigate_motion)
+        publisher.subscribe(f"{prefix}/events", bridge.on_frigate_event)
         while True:
-            read_and_publish(publisher, config)
-            time.sleep(config.device.update_interval_ms / 1000)
+            time.sleep(config.driver.poll_interval_s)
+            poll(bridge, config)
     except KeyboardInterrupt:
         logger.info("Shutting down")
     finally:

@@ -11,48 +11,42 @@ unit-testable conversion math with no I/O, a layered
 publisher with LWT (`publisher.py`), a thin publish loop (`driver.py`), a
 systemd unit, and its own Dockerfile + CI publishing a versioned image.
 
-**This repo is a scaffold, not a working device yet** — `driver.py`'s
-`read_and_publish()` raises `NotImplementedError` until the design round
-below is resolved and implemented.
-
-## Design checklist (resolve before first real commit)
-
-- [ ] **Sensing or remapping?** Does this device own the sensing (reads
-      hardware directly, like driver-tank's ADS1115) or remap an existing feed
-      (like driver-venus's Victron remap)?
-- [ ] **Topics published** — replace the section below with the real
-      `renewvan/entity/camera/<id>/<property>` fields, split into identity
-      (published once) vs live (republished every poll). See driver-tank's
-      README "Topics published" section for the shape to match.
-- [ ] **Hub schema** — does Camera extend an existing
-      `hub/schema/*.schema.json` entity, or need a new
-      `hub/schema/camera.schema.json` + example fixtures
-      (`hub/schema/validate-examples.sh` must pass)?
-- [ ] **Wiring** — replace the section below with real hardware
-      wiring/config, or delete it if this device remaps an existing feed
-      instead of reading hardware directly.
-- [ ] **`manifest.json`** — check `publishes`
-      lists every entity type this Driver publishes. It must validate against
-      the hub's `driver-manifest.schema.json` (CI's Manifest job runs it);
-      never add `version` or `board_serial`. See `hub/docs/authoring-a-driver.md`.
-- [ ] **Demo fleet** — add this Driver to `hub/schema/demo/fleet.demo-fleet.json`
-      if Demo mode should show it (`hub/docs/demo-mode.md`).
-- [ ] **`DeviceConfig`** (`driver_camera/config.py`) — add the hardware/feed
-      -specific fields this device needs, mirrored into `config.default.ini`.
-- [ ] **Hub integration** — once a version is tagged, add a
-      `driver-camera` service block to `hub/docker-compose.yml` (pattern:
-      driver-tank's block) and any new keys to `hub/.env.example`.
-
 ## Topics published
 
 This Driver's own topics, under `renewvan/driver/camera/` (hub ADR 0039):
 `info` (retained Driver info, published before `online`) and `health`
-(bare `online` / `offline`, retained, also the LWT). Entity fields: TODO —
-see the design checklist above.
+(bare `online` / `offline`, retained, also the LWT).
+
+One `camera` instance per camera (hub `schema/camera.schema.json`, ADR 0040),
+under `renewvan/entity/camera/<id>/<property>`. The `<id>` is the go2rtc stream
+prefix: a camera is any `<id>` with both `<id>_main` and `<id>_sub` streams in
+the hub's `docker/go2rtc.yaml`. Every value is retained JSON, published on
+change and all republished on every (re)connect.
+
+| Property | Kind | Source |
+| --- | --- | --- |
+| `driver` | identity | always `"camera"` |
+| `name` | identity, optional | `[camera.<id>] name` in config |
+| `stream_main`, `stream_sub` | identity | `"<id>_main"`, `"<id>_sub"` |
+| `reachable` | live | go2rtc answers an RTSP `DESCRIBE` for `<id>_sub` (every `poll_interval_s`) |
+| `person` | live, only with Frigate | `<prefix>/<id>/person` count > 0 |
+| `motion` | live, only with Frigate | `<prefix>/<id>/motion` `ON`/`OFF` |
+| `last_detection` | live, only with Frigate | person events on `<prefix>/events` |
+
+`<prefix>` is Frigate's `topic_prefix`, `renewvan/driver/camera/raw/frigate`.
+When Frigate publishes `<prefix>/available` = `offline`, `person` and `motion`
+are deleted (absent, not false); `last_detection` stays.
 
 ## Wiring
 
-TODO — see the design checklist above.
+No hardware. In the hub compose file the container:
+
+- mounts the `go2rtc-api` volume read-only (`/run/go2rtc/go2rtc.sock`) to list
+  go2rtc's streams;
+- reaches go2rtc's RTSP restream at `host.docker.internal:8554` (go2rtc runs on
+  the host network; compose maps the name with `host-gateway`) as user
+  `renewvan` with `GO2RTC_RTSP_PASSWORD` from the environment;
+- reads `[mqtt]` (the `camera` broker account) from the mounted `config.ini`.
 
 ## Development
 

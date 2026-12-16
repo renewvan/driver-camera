@@ -5,13 +5,18 @@ Same two-file pattern as every renewvan/driver-* repo (see
 driver-tank/driver_tank/config.py): config.default.ini ships every key with a
 safe default and is never edited at an install; config.ini is a gitignored,
 install-local file that overrides only what differs.
+
+The go2rtc RTSP password is a hub secret: it comes from the environment
+(GO2RTC_RTSP_PASSWORD, set by the hub compose file), else [go2rtc] rtsp_password.
 """
 
 from __future__ import annotations
 
 import configparser
 import logging
-from dataclasses import dataclass
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -31,23 +36,33 @@ class MqttConfig:
 
 
 @dataclass(frozen=True)
-class DeviceConfig:
-    id: str  # topic path segment, e.g. renewvan/entity/camera/<id>/...
-    update_interval_ms: int
-    # TODO: add Camera-specific fields here (e.g. serial port,
-    # baud rate, I2C address, remote feed host) -- see driver-tank's
-    # TankConfig for the shape of a hardware-backed device, or
-    # driver-venus's config for a feed-remap device.
+class Go2rtcConfig:
+    api_socket: str
+    rtsp_host: str
+    rtsp_port: int
+    rtsp_username: str
+    rtsp_password: str | None
+
+
+@dataclass(frozen=True)
+class DriverConfig:
+    poll_interval_s: float
+    frigate_prefix: str
+    # Human labels by camera id, from [camera.<id>] name = ...
+    names: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
 class AppConfig:
     mqtt: MqttConfig
-    device: DeviceConfig
+    go2rtc: Go2rtcConfig
+    driver: DriverConfig
 
 
 def load_config(
-    default_path: Path = DEFAULT_CONFIG_PATH, local_path: Path | None = None
+    default_path: Path = DEFAULT_CONFIG_PATH,
+    local_path: Path | None = None,
+    env: Mapping[str, str] = os.environ,
 ) -> AppConfig:
     """Load config.default.ini, then layer config.ini (if present) on top."""
     parser = configparser.ConfigParser()
@@ -58,7 +73,13 @@ def load_config(
         logger.info("No local config override at %s; using defaults only", local_path)
 
     mqtt = parser["mqtt"]
-    device = parser["device"]
+    go2rtc = parser["go2rtc"]
+    driver = parser["driver"]
+    names = {
+        section.removeprefix("camera."): parser[section]["name"]
+        for section in parser.sections()
+        if section.startswith("camera.") and parser[section].get("name")
+    }
 
     return AppConfig(
         mqtt=MqttConfig(
@@ -70,8 +91,16 @@ def load_config(
             reconnect_min_delay=mqtt.getfloat("reconnect_min_delay", 1.0),
             reconnect_max_delay=mqtt.getfloat("reconnect_max_delay", 30.0),
         ),
-        device=DeviceConfig(
-            id=device.get("id", "camera"),
-            update_interval_ms=device.getint("update_interval_ms", 3000),
+        go2rtc=Go2rtcConfig(
+            api_socket=go2rtc.get("api_socket"),
+            rtsp_host=go2rtc.get("rtsp_host"),
+            rtsp_port=go2rtc.getint("rtsp_port"),
+            rtsp_username=go2rtc.get("rtsp_username"),
+            rtsp_password=env.get("GO2RTC_RTSP_PASSWORD") or go2rtc.get("rtsp_password") or None,
+        ),
+        driver=DriverConfig(
+            poll_interval_s=driver.getfloat("poll_interval_s"),
+            frigate_prefix=driver.get("frigate_prefix"),
+            names=names,
         ),
     )

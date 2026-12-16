@@ -8,7 +8,7 @@ from driver_camera.publisher import HEALTH_TOPIC, INFO_TOPIC
 
 
 def test_entity_instances_are_published_under_renewvan_entity() -> None:
-    assert _topic("front", "level_pct") == "renewvan/entity/camera/front/level_pct"
+    assert _topic("ws01", "reachable") == "renewvan/entity/camera/ws01/reachable"
 
 
 def test_driver_info_and_health_are_under_renewvan_driver_key() -> None:

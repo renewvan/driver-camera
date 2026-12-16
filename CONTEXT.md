@@ -1,15 +1,21 @@
 # driver-camera
 
-Domain glossary for driver-camera: what each published field *means*,
-independent of the Python that computes it. **Empty stub** — fill this in
-once Step 5 of the `renewvan-create-driver` skill's design round (topics, fields,
-hardware interface) is resolved; don't invent terms here ahead of that
-decision.
+Domain glossary for driver-camera. The entity contract is the hub's
+`schema/camera.schema.json` and ADR 0040; this file only records how this
+Driver computes each field.
 
 ## Language
 
-<!-- Add terms here once the device's published fields are settled, e.g.:
-**<Field name>**:
-<What it means, how it's computed, units.>
-_Avoid_: <rejected synonym>, <why>.
--->
+**Camera**:
+An `<id>` with both an `<id>_main` and an `<id>_sub` stream in go2rtc. go2rtc's
+config is the one list of cameras; this Driver discovers, never configures them.
+
+**Reachable**:
+go2rtc answered an RTSP `DESCRIBE` for the camera's sub stream, which it can
+only do by reaching the camera. A per-camera flag, not the Driver's health.
+_Avoid_: online/offline for a camera; those are the Driver's health words.
+
+**Detection**:
+One Frigate person event, from start to end, published as `last_detection`.
+Its `id` is Frigate's event id. Possible false positives are skipped until
+Frigate confirms them.
