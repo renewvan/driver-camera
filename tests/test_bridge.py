@@ -85,3 +85,13 @@ def test_frigate_offline_clears_person_and_motion_but_keeps_the_detection() -> N
     out.sent.clear()
     b.on_frigate_available(f"{P}/available", "offline")
     assert out.sent == [("renewvan/entity/camera/ws01/person", None)]
+
+
+def test_frigate_stopped_also_clears_person_and_motion() -> None:
+    b, out = bridge()
+    b.on_frigate_motion(f"{P}/ws01/motion", "ON")
+    out.sent.clear()
+    b.on_frigate_available(f"{P}/available", "online")
+    assert out.sent == []
+    b.on_frigate_available(f"{P}/available", "stopped")
+    assert out.sent == [("renewvan/entity/camera/ws01/motion", None)]

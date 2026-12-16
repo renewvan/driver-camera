@@ -1,7 +1,7 @@
 """Frigate's raw MQTT -> camera entity values (hub ADR 0040). Pure functions.
 
 Frigate publishes under its topic_prefix:
-  <prefix>/available           online | offline
+  <prefix>/available           online | stopped | offline
   <prefix>/<camera>/person     count of people in view
   <prefix>/<camera>/motion     ON | OFF
   <prefix>/events              {"type": new|update|end, "before": {...}, "after": {...}}

@@ -76,7 +76,8 @@ class Bridge:
     # Frigate's raw topics. Its zones also publish <prefix>/<zone>/person: unknown ids are ignored.
 
     def on_frigate_available(self, _topic_: str, payload: str) -> None:
-        if payload.strip() == "offline":
+        # "offline" is Frigate's last will, "stopped" a clean stop: either way detection is off.
+        if payload.strip() != "online":
             for cam in self.cameras:
                 self.set(cam, "person", None)
                 self.set(cam, "motion", None)

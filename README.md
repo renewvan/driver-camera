@@ -34,7 +34,7 @@ change and all republished on every (re)connect.
 | `last_detection` | live, only with Frigate | person events on `<prefix>/events` |
 
 `<prefix>` is Frigate's `topic_prefix`, `renewvan/driver/camera/raw/frigate`.
-When Frigate publishes `<prefix>/available` = `offline`, `person` and `motion`
+When Frigate publishes `<prefix>/available` = `offline` or `stopped`, `person` and `motion`
 are deleted (absent, not false); `last_detection` stays.
 
 ## Wiring
