@@ -1,0 +1,22 @@
+[project]
+name = "driver-camera"
+version = "0.0.0"  # placeholder, nothing reads it: the git release tag is the only version source
+description = "Bridges the hub's go2rtc and Frigate onto the camera entity"
+requires-python = ">=3.11"
+dependencies = [
+    "paho-mqtt>=1.6,<2",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["driver_camera*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]

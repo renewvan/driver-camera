@@ -1,0 +1,11 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    uses: renewvan/hub/.github/workflows/python-test.yml@dae1ea89efabae05a2009699d2899248658d08e7

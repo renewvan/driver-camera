@@ -1,0 +1,15 @@
+[Unit]
+Description=driver-camera MQTT device
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/driver-camera
+ExecStart=/opt/driver-camera/.venv/bin/python -m driver_camera.main --config /opt/driver-camera/config.ini
+Restart=on-failure
+RestartSec=5
+User=renewvan
+
+[Install]
+WantedBy=multi-user.target
