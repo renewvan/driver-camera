@@ -37,6 +37,18 @@ change and all republished on every (re)connect.
 When Frigate publishes `<prefix>/available` = `offline` or `stopped`, `person` and `motion`
 are deleted (absent, not false); `last_detection` stays.
 
+### Pan/tilt (GP5)
+
+With `GP5_HOST` and `GP5_TOKEN` in the environment, camera `gp5` also publishes
+`pan_deg`, `tilt_deg`, `pan_max_deg` and `tilt_max_deg`, read back from the GP5
+firmware's `GET /ptz` (every poll while reachable, and every 0.5 s during a move).
+It takes the Commands `pan_deg/set` and `tilt_deg/set` (absolute degrees,
+clamped to 0..max) and `home/set` (`true`, re-homes), and sends them to
+`POST /ptz` with the bearer token. Commands are dropped while the camera isn't
+`reachable`; while it moves only the latest is kept, sent once it stops. They
+are subscribed at QoS 0 and retained ones are ignored, so nothing is replayed
+after a restart.
+
 ## Wiring
 
 No hardware. In the hub compose file the container:
@@ -46,7 +58,8 @@ No hardware. In the hub compose file the container:
 - reaches go2rtc's RTSP restream at `host.docker.internal:8554` (go2rtc runs on
   the host network; compose maps the name with `host-gateway`) as user
   `renewvan` with `GO2RTC_RTSP_PASSWORD` from the environment;
-- reads `[mqtt]` (the `camera` broker account) from the mounted `config.ini`.
+- reads `[mqtt]` (the `camera` broker account) from the mounted `config.ini`;
+- reaches the GP5 at `GP5_HOST` with `GP5_TOKEN` for pan/tilt.
 
 ## Development
 

@@ -6,3 +6,4 @@
 
 # Local scratch notes; never committed
 .scratch/
+__pycache__/

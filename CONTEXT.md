@@ -19,3 +19,9 @@ _Avoid_: online/offline for a camera; those are the Driver's health words.
 One Frigate person event, from start to end, published as `last_detection`.
 Its `id` is Frigate's event id. Possible false positives are skipped until
 Frigate confirms them.
+
+**Pan/tilt**:
+A camera that publishes `pan_deg` can be moved: today only `gp5`, through its
+firmware's `/ptz` HTTP API. The position is always the one read back, never the
+one commanded.
+_Avoid_: preset, speed (not in v1).

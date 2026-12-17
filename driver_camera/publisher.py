@@ -44,8 +44,8 @@ class Publisher:
         self._client.on_connect = self._on_connect
         self._client.on_disconnect = self._on_disconnect
         self._client.on_message = self._on_message
-        # Topic filter (wildcards allowed) -> callback(topic, payload).
-        self._subscriptions: dict[str, Callable[[str, str], None]] = {}
+        # Topic filter (wildcards allowed) -> (callback(topic, payload), qos, accepts retained).
+        self._subscriptions: dict[str, tuple[Callable[[str, str], None], int, bool]] = {}
 
     def _on_connect(self, client, userdata, flags, rc):  # noqa: ANN001
         if rc == 0:
@@ -54,8 +54,8 @@ class Publisher:
             # Retained and never cleared: "offline, last seen vX" depends on it.
             client.publish(INFO_TOPIC, payload=self._info_payload, qos=1, retain=True)
             client.publish(HEALTH_TOPIC, payload="online", qos=1, retain=True)
-            for topic in self._subscriptions:
-                client.subscribe(topic, qos=1)
+            for topic, (_, qos, _) in self._subscriptions.items():
+                client.subscribe(topic, qos=qos)
             self._on_connected()
         else:
             logger.error("MQTT connect failed with rc=%s", rc)
@@ -67,8 +67,8 @@ class Publisher:
     def _on_message(self, client, userdata, msg):  # noqa: ANN001
         topic = msg.topic
         payload = msg.payload.decode("utf-8", errors="replace")
-        for topic_filter, callback in list(self._subscriptions.items()):
-            if mqtt.topic_matches_sub(topic_filter, topic):
+        for topic_filter, (callback, _, retained) in list(self._subscriptions.items()):
+            if mqtt.topic_matches_sub(topic_filter, topic) and (retained or not msg.retain):
                 try:
                     callback(topic, payload)
                 except Exception:
@@ -85,9 +85,15 @@ class Publisher:
         """Delete a retained topic (an absent optional property)."""
         self._client.publish(topic, payload=None, qos=1, retain=True)
 
-    def subscribe(self, topic: str, callback: Callable[[str, str], None]) -> None:
-        self._subscriptions[topic] = callback
-        self._client.subscribe(topic, qos=1)
+    def subscribe(
+        self,
+        topic: str,
+        callback: Callable[[str, str], None],
+        qos: int = 1,
+        retained: bool = True,
+    ) -> None:
+        self._subscriptions[topic] = (callback, qos, retained)
+        self._client.subscribe(topic, qos=qos)
         logger.info(f"Subscribed to {topic}")
 
     def disconnect(self) -> None:
