@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from driver_camera import frigate, go2rtc
+from driver_camera import frigate, go2rtc, ptz
 from driver_camera.config import AppConfig
 from driver_camera.driver_info import build_info_payload
 from driver_camera.publisher import Publisher
@@ -46,6 +46,10 @@ class Bridge:
     def cameras(self) -> set[str]:
         with self._lock:
             return {cam for cam, prop in self._state if prop == "driver"}
+
+    def get(self, cam: str, prop: str) -> Any:
+        with self._lock:
+            return self._state.get((cam, prop))
 
     def set(self, cam: str, prop: str, value: Any) -> None:
         """Publish a value if it changed; None deletes the retained topic (property absent)."""
@@ -100,7 +104,7 @@ class Bridge:
             self.set(found[0], "last_detection", found[1])
 
 
-def poll(bridge: Bridge, config: AppConfig) -> None:
+def poll(bridge: Bridge, config: AppConfig, ptzs: dict[str, ptz.PtzWorker] | None = None) -> None:
     g = config.go2rtc
     try:
         cams = go2rtc.cameras_from_streams(go2rtc.list_streams(g.api_socket))
@@ -114,6 +118,8 @@ def poll(bridge: Bridge, config: AppConfig) -> None:
             g.rtsp_host, g.rtsp_port, f"{cam}_sub", g.rtsp_username, g.rtsp_password
         )
         bridge.set(cam, "reachable", reachable)
+        if reachable and cam in (ptzs or {}):
+            ptzs[cam].refresh()
 
 
 def run(config: AppConfig) -> None:
@@ -122,9 +128,23 @@ def run(config: AppConfig) -> None:
     bridge = Bridge(config.driver.names)
     publisher = Publisher(config.mqtt, info_payload, on_connected=bridge.republish)
     bridge.out = publisher
+    ptzs = {
+        cam: ptz.PtzWorker(cam, ptz.Gp5Api(c.host, c.token), bridge)
+        for cam, c in config.driver.ptz.items()
+    }
     publisher.connect()
     try:
-        poll(bridge, config)
+        poll(bridge, config, ptzs)
+        for cam, worker in ptzs.items():
+            worker.start()
+            for suffix in ptz.COMMANDS:
+                # QoS 0 and never retained: a Command is not queued or replayed across a restart.
+                publisher.subscribe(
+                    _topic(cam, suffix),
+                    lambda _t, p, w=worker, s=suffix: w.command(s, p),
+                    qos=0,
+                    retained=False,
+                )
         # After the first discovery, so Frigate's retained messages find their cameras.
         prefix = config.driver.frigate_prefix
         publisher.subscribe(f"{prefix}/available", bridge.on_frigate_available)
@@ -133,7 +153,7 @@ def run(config: AppConfig) -> None:
         publisher.subscribe(f"{prefix}/events", bridge.on_frigate_event)
         while True:
             time.sleep(config.driver.poll_interval_s)
-            poll(bridge, config)
+            poll(bridge, config, ptzs)
     except KeyboardInterrupt:
         logger.info("Shutting down")
     finally:

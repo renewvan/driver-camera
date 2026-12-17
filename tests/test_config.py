@@ -24,3 +24,9 @@ def test_camera_names_and_the_rtsp_password_from_the_environment(tmp_path: Path)
     assert config.driver.names == {"ws01": "Rear camera"}
     assert config.go2rtc.rtsp_password == "fromenv"
     assert load_config(local_path=local, env={}).go2rtc.rtsp_password == "fromfile"
+
+
+def test_gp5_ptz_needs_both_host_and_token() -> None:
+    config = load_config(env={"GP5_HOST": "192.168.10.118", "GP5_TOKEN": "t"})
+    assert config.driver.ptz["gp5"].host == "192.168.10.118"
+    assert load_config(env={"GP5_HOST": "192.168.10.118"}).driver.ptz == {}

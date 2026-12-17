@@ -8,6 +8,8 @@ install-local file that overrides only what differs.
 
 The go2rtc RTSP password is a hub secret: it comes from the environment
 (GO2RTC_RTSP_PASSWORD, set by the hub compose file), else [go2rtc] rtsp_password.
+So does the GP5's PTZ address and token (GP5_HOST, GP5_TOKEN): with both set, camera
+`gp5` gets pan/tilt.
 """
 
 from __future__ import annotations
@@ -45,11 +47,19 @@ class Go2rtcConfig:
 
 
 @dataclass(frozen=True)
+class PtzConfig:
+    host: str
+    token: str
+
+
+@dataclass(frozen=True)
 class DriverConfig:
     poll_interval_s: float
     frigate_prefix: str
     # Human labels by camera id, from [camera.<id>] name = ...
     names: dict[str, str] = field(default_factory=dict)
+    # PTZ cameras by id.
+    ptz: dict[str, PtzConfig] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -102,5 +112,8 @@ def load_config(
             poll_interval_s=driver.getfloat("poll_interval_s"),
             frigate_prefix=driver.get("frigate_prefix"),
             names=names,
+            ptz={"gp5": PtzConfig(env["GP5_HOST"], env["GP5_TOKEN"])}
+            if env.get("GP5_HOST") and env.get("GP5_TOKEN")
+            else {},
         ),
     )
