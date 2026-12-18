@@ -1,5 +1,5 @@
-"""go2rtc: which cameras exist (its API, over a unix socket) and whether each
-answers (an RTSP DESCRIBE on its restream).
+"""go2rtc: which cameras exist (its API, over a unix socket), whether each
+answers (an RTSP DESCRIBE on its restream), and whether video still flows.
 
 go2rtc's stream list carries no state for an idle stream, so reachability is a
 DESCRIBE: go2rtc must reach the camera to answer it. A live camera answers 200
@@ -14,6 +14,8 @@ import http.client
 import json
 import logging
 import socket
+from collections.abc import Iterable
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -29,20 +31,47 @@ class _UnixHTTPConnection(http.client.HTTPConnection):
         self.sock.connect(self._path)
 
 
-def list_streams(api_socket: str, timeout: float = 5.0) -> list[str]:
-    """Stream names from go2rtc's /api/streams. Raises OSError or ValueError on failure."""
+def _request(api_socket: str, method: str, path: str, timeout: float) -> bytes:
     conn = _UnixHTTPConnection(api_socket, timeout)
     try:
-        conn.request("GET", "/api/streams")
+        conn.request(method, path)
         resp = conn.getresponse()
         if resp.status != 200:
-            raise OSError(f"go2rtc /api/streams answered {resp.status}")
-        return list(json.loads(resp.read()))
+            raise OSError(f"go2rtc {method} {path} answered {resp.status}")
+        return resp.read()
     finally:
         conn.close()
 
 
-def cameras_from_streams(names: list[str]) -> list[str]:
+def get_streams(api_socket: str, timeout: float = 5.0) -> dict[str, Any]:
+    """go2rtc's /api/streams, by stream name. Raises OSError or ValueError on failure."""
+    streams = json.loads(_request(api_socket, "GET", "/api/streams", timeout))
+    if not isinstance(streams, dict):
+        raise ValueError("go2rtc /api/streams is not an object")
+    return streams
+
+
+def restart(api_socket: str, timeout: float = 5.0) -> None:
+    """Re-exec go2rtc (POST /api/restart): closes every session. Raises OSError on failure."""
+    _request(api_socket, "POST", "/api/restart", timeout)
+
+
+def video_counter(stream: Any) -> tuple[Any, int] | None:
+    """(producer id, video bytes received) of a stream's active producer, or None if none.
+
+    An idle producer is only its `url`; a connected one has an `id` and, once a consumer
+    asked for video, a video receiver whose `bytes` grow while frames arrive.
+    """
+    for prod in (stream or {}).get("producers") or []:
+        if "id" not in prod:
+            continue
+        for rx in prod.get("receivers") or []:
+            if (rx.get("codec") or {}).get("codec_type") == "video":
+                return prod["id"], int(rx.get("bytes") or 0)
+    return None
+
+
+def cameras_from_streams(names: Iterable[str]) -> list[str]:
     """Camera ids: every <id> with both an <id>_main and an <id>_sub stream."""
     names_set = set(names)
     ids = {n.removesuffix("_main") for n in names_set if n.endswith("_main")}

@@ -1,7 +1,8 @@
 """Bridge go2rtc and Frigate onto renewvan/entity/camera/<id>/<property> (hub ADR 0040).
 
 Every poll rediscovers cameras from go2rtc's streams and probes each one's sub
-stream for `reachable`. Frigate's raw MQTT, when it runs, sets `person`,
+stream for `reachable`; a camera whose video stalls is unreachable, and go2rtc is
+restarted to recover it (watchdog.py). Frigate's raw MQTT, when it runs, sets `person`,
 `motion` and `last_detection`. Every property is retained and published on
 change; the whole state is republished on every (re)connect.
 """
@@ -16,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from driver_camera import frigate, go2rtc, ptz
+from driver_camera import frigate, go2rtc, ptz, watchdog
 from driver_camera.config import AppConfig
 from driver_camera.driver_info import build_info_payload
 from driver_camera.publisher import Publisher
@@ -104,22 +105,43 @@ class Bridge:
             self.set(found[0], "last_detection", found[1])
 
 
-def poll(bridge: Bridge, config: AppConfig, ptzs: dict[str, ptz.PtzWorker] | None = None) -> None:
+def poll(
+    bridge: Bridge,
+    config: AppConfig,
+    ptzs: dict[str, ptz.PtzWorker] | None = None,
+    watch: watchdog.StallWatch | None = None,
+    restarter: watchdog.Restarter | None = None,
+) -> None:
     g = config.go2rtc
+    stalled: set[str] = set()
+    flowing: set[str] = set()
     try:
-        cams = go2rtc.cameras_from_streams(go2rtc.list_streams(g.api_socket))
+        streams = go2rtc.get_streams(g.api_socket)
+        cams = go2rtc.cameras_from_streams(streams)
+        if watch:
+            stalled, flowing = watch.update(streams)
     except (OSError, ValueError) as e:
         # go2rtc down: keep the known cameras; their probes fail and mark them unreachable.
         logger.warning("go2rtc API unavailable (%s); probing known cameras", e)
         cams = sorted(bridge.cameras)
     for cam in cams:
         bridge.add_camera(cam)
-        reachable = go2rtc.probe(
+        stuck = {f"{cam}_main", f"{cam}_sub"} & stalled
+        if stuck:
+            logger.warning("Camera %s: no new video on %s", cam, ", ".join(sorted(stuck)))
+        # `reachable` means go2rtc gets video from it (ADR 0040, amended by hub#309).
+        reachable = not stuck and go2rtc.probe(
             g.rtsp_host, g.rtsp_port, f"{cam}_sub", g.rtsp_username, g.rtsp_password
         )
         bridge.set(cam, "reachable", reachable)
         if reachable and cam in (ptzs or {}):
             ptzs[cam].refresh()
+    if restarter and restarter.should_restart(stalled, flowing, time.monotonic()):
+        logger.warning("Restarting go2rtc to recover %s", ", ".join(sorted(stalled)))
+        try:
+            go2rtc.restart(g.api_socket)
+        except OSError as e:
+            logger.error("go2rtc restart failed: %s", e)
 
 
 def run(config: AppConfig) -> None:
@@ -132,9 +154,10 @@ def run(config: AppConfig) -> None:
         cam: ptz.PtzWorker(cam, ptz.Gp5Api(c.host, c.token), bridge)
         for cam, c in config.driver.ptz.items()
     }
+    watch, restarter = watchdog.StallWatch(), watchdog.Restarter()
     publisher.connect()
     try:
-        poll(bridge, config, ptzs)
+        poll(bridge, config, ptzs, watch, restarter)
         for cam, worker in ptzs.items():
             worker.start()
             for suffix in ptz.COMMANDS:
@@ -153,7 +176,7 @@ def run(config: AppConfig) -> None:
         publisher.subscribe(f"{prefix}/events", bridge.on_frigate_event)
         while True:
             time.sleep(config.driver.poll_interval_s)
-            poll(bridge, config, ptzs)
+            poll(bridge, config, ptzs, watch, restarter)
     except KeyboardInterrupt:
         logger.info("Shutting down")
     finally:
