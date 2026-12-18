@@ -28,7 +28,7 @@ change and all republished on every (re)connect.
 | `driver` | identity | always `"camera"` |
 | `name` | identity, optional | `[camera.<id>] name` in config |
 | `stream_main`, `stream_sub` | identity | `"<id>_main"`, `"<id>_sub"` |
-| `reachable` | live | go2rtc answers an RTSP `DESCRIBE` for `<id>_sub` (every `poll_interval_s`) |
+| `reachable` | live | go2rtc answers an RTSP `DESCRIBE` for `<id>_sub` and neither stream is stalled (every `poll_interval_s`; a stall restarts go2rtc, see CONTEXT.md) |
 | `person` | live, only with Frigate | `<prefix>/<id>/person` count > 0 |
 | `motion` | live, only with Frigate | `<prefix>/<id>/motion` `ON`/`OFF` |
 | `last_detection` | live, only with Frigate | person events on `<prefix>/events` |
