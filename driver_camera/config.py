@@ -9,7 +9,7 @@ install-local file that overrides only what differs.
 The go2rtc RTSP password is a hub secret: it comes from the environment
 (GO2RTC_RTSP_PASSWORD, set by the hub compose file), else [go2rtc] rtsp_password.
 So does the GP5's PTZ address and token (GP5_HOST, GP5_TOKEN): with both set, camera
-`gp5` gets pan/tilt.
+`gp5` gets pan/tilt. Each camera's `ip` and `model` are <ID>_HOST and <ID>_MODEL.
 """
 
 from __future__ import annotations
@@ -60,6 +60,9 @@ class DriverConfig:
     names: dict[str, str] = field(default_factory=dict)
     # PTZ cameras by id.
     ptz: dict[str, PtzConfig] = field(default_factory=dict)
+    # `ip` and `model` by camera id, from <ID>_HOST / <ID>_MODEL in the environment.
+    hosts: dict[str, str] = field(default_factory=dict)
+    models: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -67,6 +70,12 @@ class AppConfig:
     mqtt: MqttConfig
     go2rtc: Go2rtcConfig
     driver: DriverConfig
+
+
+def _by_camera(env: Mapping[str, str], suffix: str) -> dict[str, str]:
+    """{"ws01": v} for every non-empty WS01<suffix>=v. Only discovered ids are ever read, so
+    MQTT_HOST and the like are harmless."""
+    return {k.removesuffix(suffix).lower(): v for k, v in env.items() if k.endswith(suffix) and v}
 
 
 def load_config(
@@ -115,5 +124,7 @@ def load_config(
             ptz={"gp5": PtzConfig(env["GP5_HOST"], env["GP5_TOKEN"])}
             if env.get("GP5_HOST") and env.get("GP5_TOKEN")
             else {},
+            hosts=_by_camera(env, "_HOST"),
+            models=_by_camera(env, "_MODEL"),
         ),
     )

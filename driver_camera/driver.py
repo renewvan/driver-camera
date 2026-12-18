@@ -2,9 +2,10 @@
 
 Every poll rediscovers cameras from go2rtc's streams and probes each one's sub
 stream for `reachable`; a camera whose video stalls is unreachable, and go2rtc is
-restarted to recover it (watchdog.py). Frigate's raw MQTT, when it runs, sets `person`,
-`motion` and `last_detection`. Every property is retained and published on
-change; the whole state is republished on every (re)connect.
+restarted to recover it (watchdog.py). A reachable camera's stream formats are read
+once (stream_format.py); `ip` and `model` come from the environment. Frigate's raw MQTT,
+when it runs, sets `person`, `motion`, `detecting` and `last_detection`. Every property
+is retained and published on change; the whole state is republished on every (re)connect.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from driver_camera import frigate, go2rtc, ptz, watchdog
+from driver_camera import frigate, go2rtc, ptz, stream_format, watchdog
 from driver_camera.config import AppConfig
 from driver_camera.driver_info import build_info_payload
 from driver_camera.publisher import Publisher
@@ -37,9 +38,17 @@ def _topic(device_id: str, prop: str) -> str:
 class Bridge:
     """Retained camera state, published on change. Called from the poll loop and the MQTT thread."""
 
-    def __init__(self, names: dict[str, str], out: Any = None) -> None:
+    def __init__(
+        self,
+        names: dict[str, str],
+        out: Any = None,
+        hosts: dict[str, str] | None = None,
+        models: dict[str, str] | None = None,
+    ) -> None:
         self.out = out  # a Publisher (publish/clear)
         self._names = names
+        self._hosts = hosts or {}
+        self._models = models or {}
         self._state: dict[tuple[str, str], Any] = {}
         self._lock = threading.Lock()
 
@@ -75,6 +84,8 @@ class Bridge:
             logger.info("Camera %s discovered", cam)
         self.set(cam, "driver", DRIVER_KEY)
         self.set(cam, "name", self._names.get(cam))
+        self.set(cam, "ip", self._hosts.get(cam))
+        self.set(cam, "model", self._models.get(cam))
         self.set(cam, "stream_main", f"{cam}_main")
         self.set(cam, "stream_sub", f"{cam}_sub")
 
@@ -86,6 +97,7 @@ class Bridge:
             for cam in self.cameras:
                 self.set(cam, "person", None)
                 self.set(cam, "motion", None)
+                self.set(cam, "detecting", None)
 
     def on_frigate_person(self, topic: str, payload: str) -> None:
         cam = topic.split("/")[-2]
@@ -98,6 +110,12 @@ class Bridge:
         value = frigate.motion_from_state(payload)
         if cam in self.cameras and value is not None:
             self.set(cam, "motion", value)
+
+    def on_frigate_detect(self, topic: str, payload: str) -> None:
+        cam = topic.split("/")[-3]
+        value = frigate.motion_from_state(payload)  # the same ON/OFF
+        if cam in self.cameras and value is not None:
+            self.set(cam, "detecting", value)
 
     def on_frigate_event(self, _topic_: str, payload: str) -> None:
         found = frigate.detection_from_event(payload)
@@ -134,6 +152,20 @@ def poll(
             g.rtsp_host, g.rtsp_port, f"{cam}_sub", g.rtsp_username, g.rtsp_password
         )
         bridge.set(cam, "reachable", reachable)
+        for kind in ("main", "sub"):
+            # Read once per reachable spell (retried each poll until it succeeds); deleted
+            # while unreachable, so a page shows no stale format (hub#313).
+            prop = f"stream_{kind}_format"
+            if not reachable:
+                bridge.set(cam, prop, None)
+            elif bridge.get(cam, prop) is None:
+                bridge.set(
+                    cam,
+                    prop,
+                    stream_format.probe_format(
+                        g.rtsp_host, g.rtsp_port, f"{cam}_{kind}", g.rtsp_username, g.rtsp_password
+                    ),
+                )
         if reachable and cam in (ptzs or {}):
             ptzs[cam].refresh()
     if restarter and restarter.should_restart(stalled, flowing, time.monotonic()):
@@ -147,7 +179,7 @@ def poll(
 def run(config: AppConfig) -> None:
     # Board serial is read once, here: Publisher republishes this same payload on every reconnect.
     info_payload = build_info_payload(env=os.environ, cpuinfo_path=Path("/proc/cpuinfo"))
-    bridge = Bridge(config.driver.names)
+    bridge = Bridge(config.driver.names, hosts=config.driver.hosts, models=config.driver.models)
     publisher = Publisher(config.mqtt, info_payload, on_connected=bridge.republish)
     bridge.out = publisher
     ptzs = {
@@ -173,6 +205,7 @@ def run(config: AppConfig) -> None:
         publisher.subscribe(f"{prefix}/available", bridge.on_frigate_available)
         publisher.subscribe(f"{prefix}/+/person", bridge.on_frigate_person)
         publisher.subscribe(f"{prefix}/+/motion", bridge.on_frigate_motion)
+        publisher.subscribe(f"{prefix}/+/detect/state", bridge.on_frigate_detect)
         publisher.subscribe(f"{prefix}/events", bridge.on_frigate_event)
         while True:
             time.sleep(config.driver.poll_interval_s)
