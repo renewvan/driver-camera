@@ -28,14 +28,27 @@ change and all republished on every (re)connect.
 | `driver` | identity | always `"camera"` |
 | `name` | identity, optional | `[camera.<id>] name` in config |
 | `stream_main`, `stream_sub` | identity | `"<id>_main"`, `"<id>_sub"` |
+| `ip`, `model` | identity, optional | `<ID>_HOST`, `<ID>_MODEL` in the environment (`WS01_HOST`) |
+| `stream_main_format`, `stream_sub_format` | live, optional | see below; deleted while not `reachable` |
 | `reachable` | live | go2rtc answers an RTSP `DESCRIBE` for `<id>_sub` and neither stream is stalled (every `poll_interval_s`; a stall restarts go2rtc, see CONTEXT.md) |
 | `person` | live, only with Frigate | `<prefix>/<id>/person` count > 0 |
 | `motion` | live, only with Frigate | `<prefix>/<id>/motion` `ON`/`OFF` |
+| `detecting` | live, only with Frigate | `<prefix>/<id>/detect/state` `ON`/`OFF` |
 | `last_detection` | live, only with Frigate | person events on `<prefix>/events` |
 
 `<prefix>` is Frigate's `topic_prefix`, `renewvan/driver/camera/raw/frigate`.
-When Frigate publishes `<prefix>/available` = `offline` or `stopped`, `person` and `motion`
-are deleted (absent, not false); `last_detection` stays.
+When Frigate publishes `<prefix>/available` = `offline` or `stopped`, `person`, `motion` and
+`detecting` are deleted (absent, not false); `last_detection` stays.
+
+### Stream formats
+
+`{"video": "H264", "width": 1920, "height": 1080, "fps": 20, "audio": "PCMA"}` (`audio` is
+`null` without an audio track; `fps` only when the SPS carries VUI timing). Codecs come
+from go2rtc's DESCRIBE SDP (its codec names). The cameras put no `sprop-parameter-sets`
+in their SDP, so the size and fps come from the first in-band H.264 SPS: once per
+reachable spell, a short RTSP `PLAY` of each stream on go2rtc's restream, read until the
+SPS, then closed (`stream_format.py`, hub#313). Nothing is decoded. A failed read retries
+on the next poll; a non-H.264 stream gets no format.
 
 ### Pan/tilt (GP5)
 
@@ -59,7 +72,8 @@ No hardware. In the hub compose file the container:
   the host network; compose maps the name with `host-gateway`) as user
   `renewvan` with `GO2RTC_RTSP_PASSWORD` from the environment;
 - reads `[mqtt]` (the `camera` broker account) from the mounted `config.ini`;
-- reaches the GP5 at `GP5_HOST` with `GP5_TOKEN` for pan/tilt.
+- reaches the GP5 at `GP5_HOST` with `GP5_TOKEN` for pan/tilt;
+- publishes `<ID>_HOST` and `<ID>_MODEL` as each camera's `ip` and `model`.
 
 ## Development
 

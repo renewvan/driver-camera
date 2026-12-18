@@ -1,3 +1,4 @@
+import json
 from driver_camera import driver, watchdog
 from driver_camera.go2rtc import video_counter
 
@@ -72,6 +73,7 @@ def test_poll_marks_a_stalled_camera_unreachable_and_restarts_go2rtc(monkeypatch
     monkeypatch.setattr(driver.go2rtc, "get_streams", lambda _s: dict(feed))
     monkeypatch.setattr(driver.go2rtc, "probe", lambda *a: True)
     monkeypatch.setattr(driver.go2rtc, "restart", restarts.append)
+    monkeypatch.setattr(driver.stream_format, "probe_format", lambda *a: None)
     out = FakeOut()
     b = driver.Bridge({}, out)
     w, r = watchdog.StallWatch(), watchdog.Restarter()
@@ -85,3 +87,23 @@ def test_poll_marks_a_stalled_camera_unreachable_and_restarts_go2rtc(monkeypatch
     driver.poll(b, Cfg, None, w, r)
     assert out.sent[topic] == "true"
     assert restarts == ["s"]
+
+
+def test_formats_are_read_once_while_reachable_and_deleted_when_not(monkeypatch) -> None:
+    up = {"v": True}
+    reads: list[str] = []
+    fmt = {"video": "H264", "width": 640, "height": 360, "audio": None}
+    monkeypatch.setattr(driver.go2rtc, "get_streams", lambda _s: {"gp5_main": {}, "gp5_sub": {}})
+    monkeypatch.setattr(driver.go2rtc, "probe", lambda *a: up["v"])
+    monkeypatch.setattr(driver.stream_format, "probe_format", lambda *a: reads.append(a[2]) or fmt)
+    out = FakeOut()
+    b = driver.Bridge({}, out)
+    topic = "renewvan/entity/camera/gp5/stream_sub_format"
+    driver.poll(b, Cfg)
+    driver.poll(b, Cfg)
+    assert reads == ["gp5_main", "gp5_sub"]
+    assert json.loads(out.sent[topic]) == fmt
+    up["v"] = False
+    driver.poll(b, Cfg)
+    assert topic not in out.sent
+    assert "renewvan/entity/camera/gp5/stream_main_format" not in out.sent

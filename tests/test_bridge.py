@@ -95,3 +95,23 @@ def test_frigate_stopped_also_clears_person_and_motion() -> None:
     assert out.sent == []
     b.on_frigate_available(f"{P}/available", "stopped")
     assert out.sent == [("renewvan/entity/camera/ws01/motion", None)]
+
+
+def test_ip_and_model_come_with_discovery() -> None:
+    out = FakeOut()
+    b = Bridge({}, out, hosts={"gp5": "192.0.2.10"}, models={"gp5": "GP5"})
+    b.add_camera("gp5")
+    b.add_camera("ws01")
+    assert ("renewvan/entity/camera/gp5/ip", "192.0.2.10") in out.sent
+    assert ("renewvan/entity/camera/gp5/model", "GP5") in out.sent
+    assert not [t for t, _ in out.sent if t.startswith("renewvan/entity/camera/ws01/ip")]
+
+
+def test_frigate_detect_state_is_detecting_and_cleared_when_frigate_stops() -> None:
+    b, out = bridge()
+    b.on_frigate_detect(f"{P}/ws01/detect/state", "OFF")
+    b.on_frigate_detect(f"{P}/nope/detect/state", "ON")
+    assert out.sent == [("renewvan/entity/camera/ws01/detecting", False)]
+    out.sent.clear()
+    b.on_frigate_available(f"{P}/available", "offline")
+    assert out.sent == [("renewvan/entity/camera/ws01/detecting", None)]

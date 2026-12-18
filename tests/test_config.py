@@ -30,3 +30,11 @@ def test_gp5_ptz_needs_both_host_and_token() -> None:
     config = load_config(env={"GP5_HOST": "192.168.10.118", "GP5_TOKEN": "t"})
     assert config.driver.ptz["gp5"].host == "192.168.10.118"
     assert load_config(env={"GP5_HOST": "192.168.10.118"}).driver.ptz == {}
+
+
+def test_camera_ip_and_model_from_the_environment() -> None:
+    env = {"WS01_HOST": "192.0.2.5", "GP5_HOST": "", "GP5_MODEL": "GP5", "MQTT_HOST": "x"}
+    config = load_config(env=env)
+    assert config.driver.hosts["ws01"] == "192.0.2.5"
+    assert "gp5" not in config.driver.hosts
+    assert config.driver.models == {"gp5": "GP5"}
