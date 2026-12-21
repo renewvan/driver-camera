@@ -11,6 +11,8 @@ def event(**after) -> str:
         "start_time": 1718000000.5,
         "end_time": None,
         "false_positive": False,
+        "has_snapshot": True,
+        "has_clip": False,
     }
     return json.dumps({"type": "new", "before": {}, "after": {**base, **after}})
 
@@ -31,6 +33,13 @@ def test_person_event_becomes_a_detection() -> None:
 def test_ended_event_carries_its_end() -> None:
     _, det = detection_from_event(event(end_time=1718000060.0))
     assert det["ended_at"] == "2024-06-10T06:14:20+00:00"
+
+
+def test_a_person_frigate_will_not_keep_is_not_a_detection_yet() -> None:
+    # Never moved: Frigate saves no snapshot or clip and deletes the event at its next cleanup.
+    assert detection_from_event(event(has_snapshot=False, has_clip=False)) is None
+    # Kept once either turns true, on the first update that says so.
+    assert detection_from_event(event(has_snapshot=False, has_clip=True)) is not None
 
 
 def test_other_labels_false_positives_and_junk_are_ignored() -> None:

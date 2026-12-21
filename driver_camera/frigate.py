@@ -33,11 +33,15 @@ def detection_from_event(payload: str) -> tuple[str, dict] | None:
     """(camera id, Detection) for a person event, else None.
 
     Frigate first reports an object as a possible false positive; it becomes a
-    Detection once Frigate confirms it.
+    Detection once Frigate confirms it and will keep it: `has_snapshot` or
+    `has_clip`, set on every update. An event with neither (a "person" that never
+    moved) is deleted at Frigate's next cleanup, so it never becomes one.
     """
     try:
         after = json.loads(payload)["after"]
         if after.get("label") != "person" or after.get("false_positive"):
+            return None
+        if not (after.get("has_snapshot") or after.get("has_clip")):
             return None
         event_id = str(after["id"])
         end = after.get("end_time")

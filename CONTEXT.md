@@ -25,7 +25,8 @@ coming back. A stream with no producer is never judged.
 **Detection**:
 One Frigate person event, from start to end, published as `last_detection`.
 Its `id` is Frigate's event id. Possible false positives are skipped until
-Frigate confirms them.
+Frigate confirms them, and so is an event Frigate will not keep (no snapshot
+or clip yet: a "person" that never moved, deleted at Frigate's next cleanup).
 
 **Pan/tilt**:
 A camera that publishes `pan_deg` can be moved: today only `gp5`, through its
